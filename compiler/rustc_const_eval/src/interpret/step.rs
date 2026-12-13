@@ -53,6 +53,7 @@ impl<'tcx, M: Machine<'tcx>> InterpCx<'tcx, M> {
         let basic_block = &self.body().basic_blocks[loc.block];
 
         if let Some(stmt) = basic_block.statements.get(loc.statement_index) {
+            // tracing::error!(?stmt, src = ?stmt.source_info, "step::stmt");
             let old_frames = self.frame_idx();
             self.eval_statement(stmt)?;
             // Make sure we are not updating `statement_index` of the wrong frame.

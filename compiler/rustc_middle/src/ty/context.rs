@@ -898,6 +898,8 @@ pub struct GlobalCaches<'tcx> {
     /// Caches the instantiation of a canonical binder given a set of args.
     pub clauses_cache:
         Lock<FxHashMap<(ty::Clauses<'tcx>, &'tcx [ty::GenericArg<'tcx>]), ty::Clauses<'tcx>>>,
+
+    pub eval_tree: Lock<FxHashMap<DefId, Option<DefId>>>,
 }
 
 /// The central data structure of the compiler. It stores references

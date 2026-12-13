@@ -1,14 +1,14 @@
 use std::cell::RefCell;
 use std::collections::hash_map::Entry;
 use std::convert::identity;
+use std::mem::DropGuard;
 
 use either::{Left, Right};
 use rustc_abi::{Align, HasDataLayout, Size, TargetDataLayout};
 use rustc_data_structures::fx::FxHashMap;
-use rustc_hir::def::DefKind;
 use rustc_hir::def_id::{CrateNum, DefId};
-use rustc_middle::mir;
 use rustc_middle::mir::interpret::{ErrorHandled, InvalidMetaKind, ReportedErrorInfo};
+use rustc_middle::mir::{self, ConstValue};
 use rustc_middle::query::TyCtxtAt;
 use rustc_middle::ty::layout::{
     self, FnAbiError, FnAbiOf, FnAbiOfHelpers, FnAbiRequest, LayoutError, LayoutOf,
@@ -248,6 +248,8 @@ impl<'tcx, M: Machine<'tcx>> InterpCx<'tcx, M> {
         typing_env: ty::TypingEnv<'tcx>,
         machine: M,
     ) -> Self {
+        // tracing::error!(?root_span, ?typing_env, "new interpreter");
+
         crate::assert_typing_mode(typing_env.typing_mode());
 
         InterpCx {
@@ -269,26 +271,16 @@ impl<'tcx, M: Machine<'tcx>> InterpCx<'tcx, M> {
         self.stack().last().map_or(self.tcx.span, |f| f.current_span())
     }
 
+    /// Return the item that is being evaluated by this interpreter
+    pub fn evaluated_item_def_id(&self) -> Option<DefId> {
+        let instance = self.stack().first()?.instance();
+        let def_id = instance.def_id();
+        Some(def_id)
+    }
+
     /// Return the crate where the constant we are evaluating has originally been defined.
     pub fn root_crate(&self) -> CrateNum {
-        let instance =
-            self.stack().first().expect("should have a call frame if we are here").instance();
-
-        let def_id = instance.def_id();
-
-        debug_assert!(
-            matches!(
-                self.tcx.def_kind(def_id),
-                DefKind::AssocConst
-                    | DefKind::Const
-                    | DefKind::ConstParam
-                    | DefKind::AnonConst
-                    | DefKind::Static { .. }
-            ),
-            "evaluating an invalid def type (neither a const nor a static)"
-        );
-
-        def_id.krate
+        self.evaluated_item_def_id().expect("should have a call frame if we are here").krate
     }
 
     pub(crate) fn stack(&self) -> &[Frame<'tcx, M::Provenance, M::FrameExtra>] {
@@ -611,6 +603,33 @@ impl<'tcx, M: Machine<'tcx>> InterpCx<'tcx, M> {
         self.raw_const_to_mplace(val)
     }
 
+    pub(crate) fn eval_const_tracked(
+        &self,
+        val: &mir::Const<'tcx>,
+        span: Span,
+    ) -> Result<ConstValue, ErrorHandled> {
+        let _guard = match val {
+            mir::Const::Unevaluated(const_, _) => {
+                if let Some(cur_def_id) = self.evaluated_item_def_id() {
+                    let val_def_id = const_.def;
+                    let tcx = self.tcx;
+
+                    let mut eval_tree = tcx.sess.nested_eval_tree.lock();
+                    eval_tree.entry(val_def_id).or_default().push((cur_def_id, span));
+                    Some(DropGuard::new((), move |_| {
+                        let mut eval_tree = tcx.sess.nested_eval_tree.lock();
+                        eval_tree.entry(val_def_id).or_default().pop();
+                    }))
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        };
+
+        val.eval(*self.tcx, self.typing_env, span)
+    }
+
     pub fn eval_mir_constant(
         &self,
         val: &mir::Const<'tcx>,
@@ -618,7 +637,8 @@ impl<'tcx, M: Machine<'tcx>> InterpCx<'tcx, M> {
         layout: Option<TyAndLayout<'tcx>>,
     ) -> InterpResult<'tcx, OpTy<'tcx, M::Provenance>> {
         let _trace = enter_trace_span!(M, const_eval::eval_mir_constant, ?val);
-        let const_val = val.eval(*self.tcx, self.typing_env, span).map_err(|err| {
+
+        let const_val = self.eval_const_tracked(val, span).map_err(|err| {
                 if M::ALL_CONSTS_ARE_PRECHECKED {
                     match err {
                         ErrorHandled::TooGeneric(..) => {},
@@ -637,6 +657,7 @@ impl<'tcx, M: Machine<'tcx>> InterpCx<'tcx, M> {
                 err.emit_note(*self.tcx);
                 err
             })?;
+
         self.const_val_to_op(const_val, val.ty(), layout)
     }
 

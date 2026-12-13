@@ -2890,14 +2890,16 @@ rustc_queries! {
         desc { "calculating all fake doc items" }
     }
 
-    /// Query the content of a file during const evaluation
+    /// Query the content of a file from the comptime virtual filesystem
+    /// (specified through -Zexperimental-comptime-files option)
     query experimental_comptime_fetch_file(key: (CrateNum, Symbol)) -> Result<Option<&'tcx [u8]>, ReadFileError<'tcx>> {
         desc { "fetch file {} from crate {}", key.1, key.0 }
         separate_provide_extern
         eval_always
     }
 
-    /// Query list of files available during const evaluation
+    /// Query the list of all the files present in the comptime virtual filesystem.
+    /// Order is defined by the order of the -Zexperimental-comptime-files flags
     query experimental_comptime_list_files(key: CrateNum) -> &'tcx [Symbol] {
         desc { "fetch const eval file list from crate {}", key }
         separate_provide_extern

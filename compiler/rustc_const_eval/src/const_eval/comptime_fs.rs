@@ -2,6 +2,7 @@ use std::io::ErrorKind;
 
 use rustc_abi::FieldIdx;
 use rustc_errors::Diag;
+use rustc_hir::def::DefKind;
 use rustc_hir::def_id::LOCAL_CRATE;
 use rustc_middle::comptime::ReadFileError;
 use rustc_middle::mir::interpret::{
@@ -11,7 +12,7 @@ use rustc_middle::query::LocalCrate;
 use rustc_middle::ty::layout::HasTyCtxt;
 use rustc_middle::ty::{Ty, TyCtxt};
 use rustc_middle::{mir, throw_inval, ty};
-use rustc_span::{Symbol, sym};
+use rustc_span::{Span, Symbol, sym};
 use tracing::instrument;
 
 use crate::const_eval::CompileTimeMachine;
@@ -31,6 +32,7 @@ pub fn experimental_comptime_list_files_provider(tcx: TyCtxt<'_>, _: LocalCrate)
     tcx.arena.alloc_slice(&filelist)
 }
 
+#[allow(unused)]
 #[instrument(skip(tcx), level = "debug")]
 pub fn experimental_comptime_fetch_file_provider<'tcx>(
     tcx: TyCtxt<'tcx>,
@@ -66,7 +68,33 @@ pub fn experimental_comptime_fetch_file_provider<'tcx>(
     }
 }
 
+#[allow(unused)]
 impl<'tcx> InterpCx<'tcx, CompileTimeMachine<'tcx>> {
+    fn const_eval_stack(&self) -> Vec<Span> {
+        let mut max_depth = 100;
+        let mut eval_tree = self.tcx.sess.nested_eval_tree.lock().clone();
+        let Some(mut def_id) = self.evaluated_item_def_id() else {
+            return vec![];
+        };
+
+        let mut spans = vec![self.tcx.span];
+        while let Some(stack) = eval_tree.remove(&def_id) {
+            for (parent_def_id, span) in stack.into_iter().rev() {
+                def_id = parent_def_id;
+                if !span.is_dummy() {
+                    spans.push(span);
+                }
+
+                max_depth -= 1;
+                if max_depth == 0 {
+                    return spans;
+                }
+            }
+        }
+
+        spans
+    }
+
     #[allow(unused)]
     fn build_fs_diag(&self, msg: String) -> Diag<'_> {
         let parent_frame = self.stack().iter().rev().nth(1);
@@ -77,10 +105,9 @@ impl<'tcx> InterpCx<'tcx, CompileTimeMachine<'tcx>> {
 
         let item_span = self.tcx.span;
         let mut diag = self.tcx.dcx().struct_err(msg).with_span(caller_span);
-        if let Some(instance_span) = instance_span {
-            diag = diag.with_span_context(instance_span);
-        }
-        diag.with_span_label(item_span, "while evaluating this item")
+
+        let spans = self.const_eval_stack();
+        diag.with_span_labels(spans, "while evaluating")
     }
 
     /// intrinsics related to `comptime_ops_*`
@@ -92,6 +119,20 @@ impl<'tcx> InterpCx<'tcx, CompileTimeMachine<'tcx>> {
         dest: &PlaceTy<'tcx, CtfeProvenance>,
         target: Option<mir::BasicBlock>,
     ) -> InterpResult<'tcx, bool> {
+        debug_assert!(
+            matches!(
+                self.tcx.def_kind(
+                    self.evaluated_item_def_id().expect("should have a stack frame if we are here")
+                ),
+                DefKind::AssocConst
+                    | DefKind::Const
+                    | DefKind::ConstParam
+                    | DefKind::AnonConst
+                    | DefKind::Static { .. }
+            ),
+            "evaluating an invalid def type (neither a const nor a static)"
+        );
+
         match intrinsic_name {
             sym::comptime_fetch_file => {
                 let arg_place = self.deref_pointer(&args[0])?;

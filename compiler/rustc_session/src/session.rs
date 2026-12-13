@@ -22,6 +22,7 @@ use rustc_errors::{
 use rustc_feature::UnstableFeatures;
 use rustc_lint_defs::{CheckLintNameResult, LintName, RegisteredTools};
 use rustc_macros::StableHash;
+use rustc_span::def_id::DefId;
 pub use rustc_span::def_id::StableCrateId;
 use rustc_span::edition::Edition;
 use rustc_span::source_map::{FilePathMapping, SourceMap};
@@ -565,6 +566,9 @@ pub struct Session {
 
     /// Cached sanitizer set. Cached because it is accessed frequently.
     sanitizers: SanitizerSet,
+
+    /// Stuff w/ eval
+    pub nested_eval_tree: Lock<FxHashMap<DefId, Vec<(DefId, Span)>>>,
 }
 
 impl Deref for Session {
@@ -1543,6 +1547,7 @@ pub fn build_session(
         removed_rustc_main_attr: AtomicBool::new(false),
         pointer_auth_config,
         sanitizers,
+        nested_eval_tree: Lock::default(),
     };
 
     validate_commandline_args_with_session_available(&sess);

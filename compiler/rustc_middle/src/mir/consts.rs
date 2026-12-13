@@ -231,6 +231,13 @@ pub enum Const<'tcx> {
 }
 
 impl<'tcx> Const<'tcx> {
+    pub fn def_id(&self) -> Option<DefId> {
+        match self {
+            Self::Unevaluated(const_, _) => Some(const_.def),
+            _ => None,
+        }
+    }
+
     /// Creates an unevaluated const from a `DefId` for a const item.
     /// The binders of the const item still need to be instantiated.
     pub fn from_unevaluated(

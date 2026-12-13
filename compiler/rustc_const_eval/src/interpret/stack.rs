@@ -422,7 +422,8 @@ impl<'tcx, M: Machine<'tcx>> InterpCx<'tcx, M> {
             let _trace = enter_trace_span!(M, const_eval::required_consts, ?const_.const_);
             let c =
                 self.instantiate_from_current_frame_and_normalize_erasing_regions(const_.const_)?;
-            c.eval(*self.tcx, self.typing_env, const_.span).map_err(|err| {
+
+            self.eval_const_tracked(&c, const_.span).map_err(|err| {
                 err.emit_note(*self.tcx);
                 err
             })?;

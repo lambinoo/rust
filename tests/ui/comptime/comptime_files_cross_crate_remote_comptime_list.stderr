@@ -2,10 +2,15 @@ error: not allowed to read `../files/P`: not whitelisted
   --> $DIR/auxiliary/foreign_assoc_const.rs:22:32
    |
 LL |     pub const CONTENT: &[u8] = {
-   |     ------------------------ while evaluating this item
+   |     ------------------------ while evaluating
 ...
 LL |         if let Some(content) = read_file(file) {
    |                                ^^^^^^^^^^^^^^^
+   |
+  ::: $DIR/comptime_files_cross_crate_remote_comptime_list.rs:11:13
+   |
+LL |     let _ = foreign_assoc_const::LetterFileReader::<b'P'>::CONTENT;
+   |             ------------------------------------------------------ while evaluating
    |
    = help: pass -Zexperimental-comptime-files=<path> to the compiler to allow reading this file
 
